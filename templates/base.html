@@ -27,6 +27,12 @@
                     <li class="nav-item">
                         <a class="nav-link" href="{{ url_for('crew_list') }}">선원 관리</a>
                     </li>
+                    <li class="nav-item">
+                        <a class="nav-link" href="{{ url_for('record_new') }}">기록 입력</a>
+                    </li>
+                    <li class="nav-item">
+                        <a class="nav-link" href="{{ url_for('record_list') }}">기록 목록</a>
+                    </li>
                 </ul>
             </div>
         </div>
@@ -56,5 +62,7 @@
 
     <!-- Bootstrap 5 JS (네비게이션 접기, 알림 닫기 버튼에 필요) -->
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+    <!-- 화면별로 필요한 자바스크립트가 여기에 들어간다 -->
+    {% block scripts %}{% endblock %}
 </body>
 </html>

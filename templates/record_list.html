@@ -1,0 +1,62 @@
+{% extends "base.html" %}
+
+{% block title %}기록 목록 - 선원 휴식시간 준수 계산기{% endblock %}
+
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-3">
+    <h1 class="h4 mb-0">근무·휴식 기록 목록</h1>
+    <a class="btn btn-primary btn-sm"
+       href="{{ url_for('record_new', crew_id=crew_id) }}">+ 기록 입력</a>
+</div>
+
+<!-- 선원 선택: 목록에서 고르면 바로 그 선원의 기록을 보여 준다 -->
+<form method="get" action="{{ url_for('record_list') }}" class="mb-3" style="max-width: 480px;">
+    <div class="input-group">
+        <select class="form-select" name="crew_id" onchange="this.form.submit()" aria-label="선원 선택">
+            <option value="">-- 선원 선택 --</option>
+            {% for crew in crews %}
+                <option value="{{ crew.id }}" {% if crew.id|string == crew_id %}selected{% endif %}>
+                    {{ crew.vessel_name }} / {{ crew.name }} ({{ crew.rank }})
+                </option>
+            {% endfor %}
+        </select>
+        <button type="submit" class="btn btn-outline-primary">보기</button>
+    </div>
+</form>
+
+{% if not selected %}
+    <div class="alert alert-secondary">기록을 볼 선원을 선택해 주세요.</div>
+{% elif not rows %}
+    <div class="alert alert-secondary">{{ selected.name }} 선원의 기록이 없습니다.</div>
+{% else %}
+    <div class="table-responsive">
+        <table class="table table-striped align-middle">
+            <thead>
+                <tr>
+                    <th>시작일시</th>
+                    <th>종료일시</th>
+                    <th>구분</th>
+                    <th class="text-end">길이(시간)</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for row in rows %}
+                <tr>
+                    <td class="text-nowrap">{{ row.start_dt }}</td>
+                    <td class="text-nowrap">
+                        {{ row.end_dt }}
+                        {% if row.next_day %}<span class="text-muted small">(다음 날)</span>{% endif %}
+                    </td>
+                    <td>
+                        <!-- 근무는 회색, 휴식은 초록색 배지 -->
+                        <span class="badge {{ 'bg-success' if row.record_type == 'REST' else 'bg-secondary' }}">{{ row.type_name }}</span>
+                    </td>
+                    <!-- %g: 8.0은 8, 1.5는 1.5로 표시 -->
+                    <td class="text-end">{{ '%g' | format(row.hours) }}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+{% endif %}
+{% endblock %}

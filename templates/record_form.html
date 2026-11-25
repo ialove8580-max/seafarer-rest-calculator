@@ -1,0 +1,86 @@
+{% extends "base.html" %}
+
+{% block title %}기록 입력 - 선원 휴식시간 준수 계산기{% endblock %}
+
+{% block content %}
+<h1 class="h4 mb-3">근무·휴식 기록 입력</h1>
+
+{% if not crews %}
+    <!-- 선원이 없으면 기록을 입력할 수 없으므로 먼저 등록하도록 안내 -->
+    <div class="alert alert-secondary">
+        등록된 선원이 없습니다.
+        <a href="{{ url_for('crew_new') }}">선원을 먼저 등록해 주세요.</a>
+    </div>
+{% else %}
+
+<!-- 오류가 있으면 빨간 안내 문구로 보여 준다 -->
+{% if errors %}
+    <div class="alert alert-danger">
+        <ul class="mb-0">
+            {% for error in errors %}
+                <li>{{ error }}</li>
+            {% endfor %}
+        </ul>
+    </div>
+{% endif %}
+
+<form method="post" action="{{ url_for('record_new') }}" style="max-width: 480px;">
+    <div class="mb-3">
+        <label for="crew_id" class="form-label">선원</label>
+        <select class="form-select" id="crew_id" name="crew_id" required>
+            <option value="">-- 선원 선택 --</option>
+            {% for crew in crews %}
+                <option value="{{ crew.id }}" {% if crew.id|string == data.crew_id %}selected{% endif %}>
+                    {{ crew.vessel_name }} / {{ crew.name }} ({{ crew.rank }})
+                </option>
+            {% endfor %}
+        </select>
+    </div>
+
+    <div class="mb-3">
+        <div class="form-label">구분</div>
+        {% for code, label in record_types.items() %}
+            <div class="form-check form-check-inline">
+                <input class="form-check-input" type="radio" name="record_type"
+                       id="type_{{ code }}" value="{{ code }}" required
+                       {% if code == data.record_type %}checked{% endif %}>
+                <label class="form-check-label" for="type_{{ code }}">{{ label }}</label>
+            </div>
+        {% endfor %}
+    </div>
+
+    <div class="mb-3">
+        <label for="start_date" class="form-label">시작 날짜</label>
+        <input type="date" class="form-control" id="start_date" name="start_date"
+               value="{{ data.start_date }}" required>
+    </div>
+
+    <!-- 시작·종료 시각은 한 줄에 나란히 (step=1800초 = 30분 단위) -->
+    <div class="row g-2 mb-1">
+        <div class="col">
+            <label for="start_time" class="form-label">시작 시각</label>
+            <input type="time" class="form-control" id="start_time" name="start_time"
+                   value="{{ data.start_time }}" step="1800" required>
+        </div>
+        <div class="col">
+            <label for="end_time" class="form-label">종료 시각</label>
+            <input type="time" class="form-control" id="end_time" name="end_time"
+                   value="{{ data.end_time }}" step="1800" required>
+        </div>
+    </div>
+
+    <!-- 자바스크립트가 종료일시 미리보기를 여기에 써 준다 -->
+    <div id="end_preview" class="form-text mb-3">
+        종료 시각이 시작 시각보다 이르면 종료는 다음 날로 계산됩니다.
+    </div>
+
+    <button type="submit" class="btn btn-primary">저장</button>
+    <a class="btn btn-outline-secondary"
+       href="{{ url_for('record_list', crew_id=data.crew_id) }}">기록 목록 보기</a>
+</form>
+{% endif %}
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='record_form.js') }}"></script>
+{% endblock %}
