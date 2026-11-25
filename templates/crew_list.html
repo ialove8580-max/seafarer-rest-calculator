@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+
+{% block title %}선원 관리 - 선원 휴식시간 준수 계산기{% endblock %}
+
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-3">
+    <h1 class="h4 mb-0">선원 관리</h1>
+    <a class="btn btn-primary btn-sm" href="{{ url_for('crew_new') }}">+ 선원 등록</a>
+</div>
+
+{% if crews %}
+    <!-- 화면이 좁으면 표를 가로로 스크롤할 수 있게 한다 -->
+    <div class="table-responsive">
+        <table class="table table-striped align-middle">
+            <thead>
+                <tr>
+                    <th>선박명</th>
+                    <th>선원 이름</th>
+                    <th>직책</th>
+                    <th class="text-end">관리</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for crew in crews %}
+                <tr>
+                    <td>{{ crew.vessel_name }}</td>
+                    <td>{{ crew.name }}</td>
+                    <td>{{ crew.rank }}</td>
+                    <td class="text-end text-nowrap">
+                        <a class="btn btn-outline-secondary btn-sm"
+                           href="{{ url_for('crew_edit', crew_id=crew.id) }}">수정</a>
+                        <!-- 삭제는 POST로 보내고, 보내기 전에 확인창을 띄운다 -->
+                        <form class="d-inline" method="post"
+                              action="{{ url_for('crew_delete', crew_id=crew.id) }}"
+                              onsubmit="return confirm('이 선원의 근무·휴식 기록도 함께 삭제됩니다. 삭제할까요?');">
+                            <button type="submit" class="btn btn-outline-danger btn-sm">삭제</button>
+                        </form>
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+{% else %}
+    <div class="alert alert-secondary">등록된 선원이 없습니다</div>
+{% endif %}
+{% endblock %}

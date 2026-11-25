@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+
+{% block title %}{{ title }} - 선원 휴식시간 준수 계산기{% endblock %}
+
+{% block content %}
+<h1 class="h4 mb-3">{{ title }}</h1>
+
+<!-- 오류가 있으면 빨간 안내 문구로 보여 준다 -->
+{% if errors %}
+    <div class="alert alert-danger">
+        <ul class="mb-0">
+            {% for error in errors %}
+                <li>{{ error }}</li>
+            {% endfor %}
+        </ul>
+    </div>
+{% endif %}
+
+<!-- action을 비우면 지금 주소(/crew/new 또는 /crew/번호/edit)로 보낸다 -->
+<form method="post" style="max-width: 480px;">
+    <div class="mb-3">
+        <label for="vessel_name" class="form-label">선박명</label>
+        <input type="text" class="form-control" id="vessel_name" name="vessel_name"
+               value="{{ data.vessel_name }}" maxlength="50" required>
+    </div>
+
+    <div class="mb-3">
+        <label for="name" class="form-label">선원 이름</label>
+        <input type="text" class="form-control" id="name" name="name"
+               value="{{ data.name }}" maxlength="50" required>
+    </div>
+
+    <div class="mb-3">
+        <label for="rank" class="form-label">직책</label>
+        <select class="form-select" id="rank" name="rank" required>
+            <option value="">-- 직책 선택 --</option>
+            {% for rank in ranks %}
+                <option value="{{ rank }}" {% if rank == data.rank %}selected{% endif %}>{{ rank }}</option>
+            {% endfor %}
+        </select>
+    </div>
+
+    <button type="submit" class="btn btn-primary">저장</button>
+    <a class="btn btn-outline-secondary" href="{{ url_for('crew_list') }}">취소</a>
+</form>
+{% endblock %}
