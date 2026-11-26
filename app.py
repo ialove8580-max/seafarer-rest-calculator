@@ -3,7 +3,8 @@ from flask import Flask, abort, flash, redirect, render_template, request, url_f
 
 from db import get_connection, get_crew_records, init_db_if_needed
 from rest_calc import (
-    FAIL, LACK, OK, count_day_hours, evaluate_day, get_date_range, make_date_list,
+    FAIL, LACK, MIN_REST_7D, MIN_REST_24H, OK, count_day_hours, evaluate_day,
+    get_date_range, make_date_list,
     records_to_slots,
 )
 from validation import (
@@ -446,6 +447,98 @@ def report():
         "report.html", crews=get_all_crews(), filters=filters, errors=errors,
         selected=selected, has_records=bool(slots), rows=rows, summary=summary,
         result_filters=RESULT_FILTERS)
+
+
+# ---------------------------------------------------------------
+# 선원별 휴식시간 대시보드 (9단계)
+#   판정은 rest_calc.evaluate_day()를 그대로 쓴다.
+#   차트에 필요한 값(날짜, 값, 색)은 모두 여기서 만들고,
+#   자바스크립트(static/dashboard.js)는 받은 값으로 그리기만 한다.
+# ---------------------------------------------------------------
+
+# 판정별 차트 색 (Bootstrap 색과 맞춤: 초록=충족, 빨강=미충족, 회색=기록 부족)
+JUDGEMENT_COLORS = {OK: "#198754", FAIL: "#dc3545", LACK: "#adb5bd"}
+
+
+def calc_compliance_rate(ok_days, fail_days):
+    """준수율(%) = 충족 일수 / (충족 일수 + 미충족 일수) × 100
+    기록 부족 일수는 판정할 수 없으므로 분모에서 뺀다.
+    분모가 0이면 계산할 수 없으므로 None을 돌려준다. (화면에는 '판정 불가')"""
+    total = ok_days + fail_days
+    if total == 0:
+        return None
+    return round(ok_days / total * 100, 1)
+
+
+def make_summary(rows):
+    """판정별 일수와 준수율을 묶어서 돌려준다."""
+    summary = count_results(rows)   # total, ok, fail, lack
+    summary["rate"] = calc_compliance_rate(summary["ok"], summary["fail"])
+    return summary
+
+
+def evaluate_period(crew_id, date_from, date_to):
+    """한 선원의 기간 내 날짜별 판정 결과 목록을 돌려준다."""
+    slots = records_to_slots(get_crew_records(crew_id))
+    return [evaluate_day(slots, d) for d in make_date_list(date_from, date_to)]
+
+
+def make_chart_data(rows, summary):
+    """차트 3개에 필요한 값을 만든다. (Jinja의 tojson으로 자바스크립트에 넘긴다)"""
+    return {
+        "labels": [row["date"] for row in rows],
+        # 24시간 기준 최소 휴식 막대: 값과 판정별 색
+        "min_rest_24h": [row["check_24h"]["rest"] for row in rows],
+        "colors_24h": [JUDGEMENT_COLORS.get(row["check_24h"]["judgement"], "#adb5bd")
+                       for row in rows],
+        "standard_24h": MIN_REST_24H,
+        # 7일 휴식 합계 선: 7일 판정이 '기록 부족'인 날은 None(→ null)으로 선을 끊는다
+        "rest_7d": [None if row["check_7d"]["judgement"] == LACK else row["check_7d"]["rest"]
+                    for row in rows],
+        "standard_7d": MIN_REST_7D,
+        # 종합 판정 도넛
+        "donut_labels": [OK, FAIL, LACK],
+        "donut_values": [summary["ok"], summary["fail"], summary["lack"]],
+        "donut_colors": [JUDGEMENT_COLORS[OK], JUDGEMENT_COLORS[FAIL], JUDGEMENT_COLORS[LACK]],
+    }
+
+
+def make_compare_rows(crews, date_from, date_to, selected_id):
+    """같은 조회 기간으로 전체 선원의 판정 일수와 준수율을 구한다."""
+    compare = []
+    for crew in crews:
+        summary = make_summary(evaluate_period(crew["id"], date_from, date_to))
+        compare.append({"crew": crew, "summary": summary,
+                        "is_selected": crew["id"] == selected_id})
+    return compare
+
+
+@app.route("/dashboard")
+def dashboard():
+    """선원·기간을 골라 판정 요약 카드, 차트 3개, 미충족 목록, 선원 비교표를 보여 준다."""
+    crew_id = request.args.get("crew_id", "").strip()
+    selected = find_crew(int(crew_id)) if crew_id.isdigit() else None
+    slots = records_to_slots(get_crew_records(selected["id"])) if selected else {}
+    filters = get_report_filters(request.args, slots)   # 기간이 비면 첫~마지막 기록일
+
+    errors = check_filters(filters)
+    rows, compare = [], []
+    if not errors and filters["date_from"] and filters["date_to"]:
+        dates = make_date_list(filters["date_from"], filters["date_to"])
+        if len(dates) > MAX_REPORT_DAYS:
+            errors.append(f"조회 기간은 최대 {MAX_REPORT_DAYS}일까지 가능합니다.")
+        else:
+            if selected:
+                rows = [evaluate_day(slots, d) for d in dates]
+            compare = make_compare_rows(get_all_crews(), filters["date_from"],
+                                        filters["date_to"], selected["id"] if selected else None)
+
+    summary = make_summary(rows)
+    return render_template(
+        "dashboard.html", crews=get_all_crews(), filters=filters, errors=errors,
+        selected=selected, has_records=bool(slots), rows=rows, summary=summary,
+        fail_rows=[row for row in rows if row["judgement"] == FAIL],
+        chart=make_chart_data(rows, summary), compare=compare)
 
 
 if __name__ == "__main__":

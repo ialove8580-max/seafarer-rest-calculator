@@ -1,0 +1,204 @@
+{% extends "base.html" %}
+
+{% block title %}대시보드 - 선원 휴식시간 준수 계산기{% endblock %}
+
+{# 준수율 표시: None이면 '판정 불가', 숫자면 75 → 75%, 66.7 → 66.7% #}
+{% macro rate_text(rate) %}{% if rate is none %}판정 불가{% else %}{{ '%g' | format(rate) }}%{% endif %}{% endmacro %}
+
+{% block content %}
+<h1 class="h4 mb-3">선원별 휴식시간 대시보드</h1>
+
+<!-- 조회 조건: 선원, 기간(비우면 첫 기록일~마지막 기록일) -->
+<form method="get" action="{{ url_for('dashboard') }}" class="card card-body mb-3">
+    <div class="row g-2">
+        <div class="col-12 col-md-6">
+            <label for="crew_id" class="form-label small mb-1">선원</label>
+            <select class="form-select" id="crew_id" name="crew_id" required>
+                <option value="">-- 선원 선택 --</option>
+                {% for crew in crews %}
+                    <option value="{{ crew.id }}" {% if crew.id|string == filters.crew_id %}selected{% endif %}>
+                        {{ crew.vessel_name }} / {{ crew.name }} ({{ crew.rank }})
+                    </option>
+                {% endfor %}
+            </select>
+        </div>
+        <div class="col-6 col-md-3">
+            <label for="date_from" class="form-label small mb-1">시작일</label>
+            <input type="date" class="form-control" id="date_from" name="date_from"
+                   value="{{ filters.date_from }}">
+        </div>
+        <div class="col-6 col-md-3">
+            <label for="date_to" class="form-label small mb-1">종료일</label>
+            <input type="date" class="form-control" id="date_to" name="date_to"
+                   value="{{ filters.date_to }}">
+        </div>
+    </div>
+    <div class="form-text">기간을 비워 두면 그 선원의 첫 기록일부터 마지막 기록일까지 보여 줍니다.</div>
+    <div class="mt-2">
+        <button type="submit" class="btn btn-primary btn-sm">조회</button>
+        <a class="btn btn-outline-secondary btn-sm"
+           href="{{ url_for('dashboard', crew_id=filters.crew_id) }}">기간 초기화</a>
+    </div>
+</form>
+
+{% if errors %}
+    <div class="alert alert-danger">
+        <ul class="mb-0">
+            {% for error in errors %}
+                <li>{{ error }}</li>
+            {% endfor %}
+        </ul>
+    </div>
+{% elif not selected %}
+    <div class="alert alert-secondary">대시보드를 볼 선원을 선택해 주세요.</div>
+{% elif not rows %}
+    <div class="alert alert-secondary">
+        이 선원의 기록이 없습니다. 기간을 직접 고르거나
+        <a href="{{ url_for('record_new', crew_id=selected.id) }}">기록을 입력</a>해 주세요.
+    </div>
+{% else %}
+    <p class="small text-muted mb-2">
+        {{ selected.vessel_name }} / <strong>{{ selected.name }}</strong> ({{ selected.rank }})
+        · {{ filters.date_from }} ~ {{ filters.date_to }} ({{ summary.total }}일)
+    </p>
+
+    <!-- 요약 카드: 충족·미충족·기록 부족 일수와 준수율 -->
+    <div class="row g-2 mb-3 text-center">
+        <div class="col-6 col-md-3">
+            <div class="card card-body py-2 border-success">
+                <div class="small text-muted">✅ 충족</div>
+                <div class="fs-4 fw-bold text-success">{{ summary.ok }}일</div>
+            </div>
+        </div>
+        <div class="col-6 col-md-3">
+            <div class="card card-body py-2 border-danger">
+                <div class="small text-muted">❌ 미충족</div>
+                <div class="fs-4 fw-bold text-danger">{{ summary.fail }}일</div>
+            </div>
+        </div>
+        <div class="col-6 col-md-3">
+            <div class="card card-body py-2 border-secondary">
+                <div class="small text-muted">⚠️ 기록 부족</div>
+                <div class="fs-4 fw-bold text-secondary">{{ summary.lack }}일</div>
+            </div>
+        </div>
+        <div class="col-6 col-md-3">
+            <div class="card card-body py-2 border-primary">
+                <div class="small text-muted">준수율</div>
+                <div class="fs-4 fw-bold text-primary">{{ rate_text(summary.rate) }}</div>
+                <div class="small text-muted">기록 부족 {{ summary.lack }}일 제외</div>
+            </div>
+        </div>
+    </div>
+    <div class="form-text mb-3">
+        준수율 = 충족 일수 ÷ (충족 일수 + 미충족 일수) × 100.
+        기록 부족인 날은 판정할 수 없으므로 계산에서 뺍니다.
+    </div>
+
+    <!-- 차트 3개: 화면이 넓으면 2열, 좁으면 1열 -->
+    <div class="row g-3 mb-3">
+        <div class="col-12 col-lg-6">
+            <div class="card card-body">
+                <h2 class="h6">24시간 기준 최소 휴식시간 (기준 10시간)</h2>
+                <div class="small text-muted mb-1">
+                    막대 색: <span style="color:#198754">■</span> 충족
+                    <span style="color:#dc3545">■</span> 미충족
+                    <span style="color:#adb5bd">■</span> 기록 부족
+                </div>
+                <div style="position: relative; height: 260px;">
+                    <canvas id="chart24h" aria-label="24시간 기준 최소 휴식 막대그래프" role="img"></canvas>
+                </div>
+            </div>
+        </div>
+        <div class="col-12 col-lg-6">
+            <div class="card card-body">
+                <h2 class="h6">7일 휴식 합계 (기준 77시간)</h2>
+                <div class="small text-muted mb-1">7일 판정이 '기록 부족'인 날은 선을 끊어 표시합니다.</div>
+                <div style="position: relative; height: 260px;">
+                    <canvas id="chart7d" aria-label="7일 휴식 합계 선그래프" role="img"></canvas>
+                </div>
+            </div>
+        </div>
+        <div class="col-12 col-lg-6">
+            <div class="card card-body">
+                <h2 class="h6">종합 판정 일수</h2>
+                <div style="position: relative; height: 260px;">
+                    <canvas id="chartDonut" aria-label="종합 판정 도넛 차트" role="img"></canvas>
+                </div>
+            </div>
+        </div>
+
+        <!-- 미충족 날짜와 사유: 날짜를 누르면 그날의 결과 확인 화면으로 이동 -->
+        <div class="col-12 col-lg-6">
+            <div class="card card-body h-100">
+                <h2 class="h6">미충족 날짜와 사유 ({{ fail_rows | length }}일)</h2>
+                {% if not fail_rows %}
+                    <div class="text-muted small">미충족인 날이 없습니다.</div>
+                {% else %}
+                    <ul class="list-group list-group-flush small" style="max-height: 320px; overflow-y: auto;">
+                        {% for row in fail_rows %}
+                            <li class="list-group-item px-0">
+                                <a class="fw-bold text-danger"
+                                   href="{{ url_for('report', crew_id=selected.id, date_from=row.date, date_to=row.date) }}">
+                                    {{ row.date }}
+                                </a>
+                                <ul class="mb-0 ps-3">
+                                    {% for reason in row.reasons %}
+                                        <li>{{ reason }}</li>
+                                    {% endfor %}
+                                </ul>
+                            </li>
+                        {% endfor %}
+                    </ul>
+                {% endif %}
+            </div>
+        </div>
+    </div>
+{% endif %}
+
+{% if compare %}
+    <!-- 전체 선원 비교표: 같은 조회 기간 기준. 이름을 누르면 그 선원의 대시보드로 이동 -->
+    <h2 class="h6 mt-2">전체 선원 비교 ({{ filters.date_from }} ~ {{ filters.date_to }})</h2>
+    <div class="table-responsive">
+        <table class="table table-sm table-bordered align-middle small">
+            <thead class="table-light">
+                <tr class="text-nowrap">
+                    <th>선박</th>
+                    <th>이름 (직책)</th>
+                    <th class="text-end">충족</th>
+                    <th class="text-end">미충족</th>
+                    <th class="text-end">기록 부족</th>
+                    <th class="text-end">준수율</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for item in compare %}
+                <tr class="{{ 'table-primary' if item.is_selected }}">
+                    <td class="text-nowrap">{{ item.crew.vessel_name }}</td>
+                    <td class="text-nowrap">
+                        <a href="{{ url_for('dashboard', crew_id=item.crew.id, date_from=filters.date_from, date_to=filters.date_to) }}">{{ item.crew.name }}</a>
+                        ({{ item.crew.rank }})
+                    </td>
+                    <td class="text-end">{{ item.summary.ok }}일</td>
+                    <td class="text-end">{{ item.summary.fail }}일</td>
+                    <td class="text-end">{{ item.summary.lack }}일</td>
+                    <td class="text-end text-nowrap">{{ rate_text(item.summary.rate) }}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+{% endif %}
+{% endblock %}
+
+{% block scripts %}
+{% if rows %}
+<!-- Chart.js (CDN) -->
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<script>
+    // Flask에서 계산한 차트 데이터 (자바스크립트는 그리기만 한다)
+    const chartData = {{ chart | tojson }};
+</script>
+<script src="{{ url_for('static', filename='dashboard.js') }}"></script>
+{% endif %}
+{% endblock %}
