@@ -1,10 +1,11 @@
-# rest_calc.py - 휴식시간 계산 모듈 (기능03: 24시간 기준, 기능04: 7일 기준)
+# rest_calc.py - 휴식시간 계산 모듈
+#   (기능03: 24시간 기준, 기능04: 7일 기준, 기능05: 휴식 구간 규칙과 일자 종합 평가)
 #
 # Flask나 DB에 의존하지 않는 순수 파이썬 함수만 모아 둔다.
 # (콘솔 데모를 실행할 때만 db.py를 불러온다)
 #
 # 실행 방법:  python rest_calc.py
-#   → DB에 있는 선원별로 일자별 24시간·7일 판정 표를 출력한다.
+#   → DB에 있는 선원별로 일자별 24시간·7일·휴식 구간 규칙·종합 판정 표를 출력한다.
 #
 # 계산 방식 (30분 칸 방식)
 #   1) 시간을 30분 단위 '칸'으로 나누고, 칸마다 번호를 붙인다.
@@ -14,6 +15,7 @@
 #   3) 검사할 구간(24시간 = 48칸, 7일 = 336칸)의 칸을 하나씩 세어
 #      (24시간은 30분씩 이동하는 구간 48개, 7일은 D-6일~D일 고정 구간 1개)
 #      휴식 칸 수(r)와 미기록 칸 수(u)를 구해 판정한다.
+#   4) 연속된 휴식 칸을 '휴식 구간'으로 합쳐 분할 횟수·최장 휴식·간격을 검사한다.
 from datetime import datetime, timedelta
 
 # ---------------------------------------------------------------
@@ -23,7 +25,7 @@ MIN_REST_24H = 10      # 24시간 동안 최소 휴식 10시간
 MIN_REST_7D = 77       # 7일(168시간) 동안 최소 휴식 77시간
 HOURS_24H = 24         # 24시간 구간의 길이(시간)
 HOURS_7D = 168         # 7일 구간의 길이(시간)
-# 아래 값은 휴식 구간 규칙(4-3)에서 쓸 예정 (이번 단계에서는 사용하지 않음)
+# 휴식 구간 규칙(4-3)
 MIN_LONGEST_REST = 6   # 가장 긴 휴식 구간 6시간 이상
 MAX_REST_GAP = 14      # 휴식 구간 사이 간격 14시간 이하
 MAX_REST_PERIODS = 2   # 하루 휴식 구간 2개 이하
@@ -45,6 +47,7 @@ REST = "REST"  # 휴식
 OK = "충족"
 FAIL = "미충족"
 LACK = "기록 부족"
+NA = "해당 없음"   # 검사할 대상이 없을 때 (휴식 사이 간격)
 
 
 # ---------------------------------------------------------------
@@ -238,7 +241,175 @@ def make_7d_message(result, info, shortage):
 
 
 # ---------------------------------------------------------------
-# 5. 콘솔 데모 (python rest_calc.py)
+# 5. 휴식 구간 규칙 (기능05: CLAUDE.md 4-3의 a, b, c)
+# ---------------------------------------------------------------
+def extract_rest_periods(slots):
+    """연속된 휴식 칸을 하나의 '휴식 구간'으로 합친다. (자정을 넘겨도 하나)
+
+    돌려주는 목록의 각 항목(딕셔너리):
+      start_slot, end_slot : 시작 칸 번호, 종료 칸 번호(종료 칸은 포함 안 함)
+      start, end           : 시작·종료 시각 문자열 'YYYY-MM-DD HH:MM'
+      hours                : 길이(시간)
+      uncertain            : 바로 앞 칸이나 뒤 칸이 미기록이면 True (길이 미확정)
+    """
+    rest_slots = sorted(slot for slot, value in slots.items() if value == REST)
+    periods = []
+    for slot in rest_slots:
+        if periods and periods[-1]["end_slot"] == slot:
+            periods[-1]["end_slot"] = slot + 1   # 앞 구간에 바로 이어짐 → 늘린다
+        else:
+            periods.append({"start_slot": slot, "end_slot": slot + 1})
+
+    for period in periods:
+        start, end = period["start_slot"], period["end_slot"]
+        period["start"] = slot_to_text(start)
+        period["end"] = slot_to_text(end)
+        period["hours"] = slots_to_hours(end - start)
+        period["uncertain"] = slots.get(start - 1) is None or slots.get(end) is None
+    return periods
+
+
+def has_unrecorded(slots, first_slot, last_slot):
+    """first_slot부터 last_slot 직전까지 미기록 칸이 하나라도 있으면 True"""
+    _, unrecorded = count_window(slots, first_slot, last_slot)
+    return unrecorded > 0
+
+
+def check_gaps(slots, periods, day_start, day_end):
+    """휴식 구간 사이 간격 검사 (c). 간격은 '앞 휴식 종료 시각'이 속한 날짜에 귀속한다.
+
+    결과: (최대 간격 시간, 판정)  - 검사할 간격이 없으면 (None, '해당 없음')
+    """
+    judgements = []
+    max_gap = None
+    for i in range(len(periods) - 1):   # 마지막 구간은 다음 휴식이 없으므로 제외
+        end = periods[i]["end_slot"]
+        if not (day_start <= end < day_end):
+            continue                    # 앞 휴식 종료 시각이 이 날짜가 아님
+        next_start = periods[i + 1]["start_slot"]
+        gap = slots_to_hours(next_start - end)
+        if has_unrecorded(slots, end, next_start):
+            judgements.append(LACK)     # 간격 안에 미기록이 있음
+        elif gap > MAX_REST_GAP:
+            judgements.append(FAIL)
+        else:
+            judgements.append(OK)
+        if max_gap is None or gap > max_gap:
+            max_gap = gap
+
+    if not judgements:
+        return None, NA
+    return max_gap, combine_judgements(judgements)
+
+
+def check_rest_rules(slots, date_text):
+    """일자별 휴식 구간 규칙 검사 (a 분할 횟수, b 최장 휴식, c 휴식 사이 간격)
+
+    결과 딕셔너리:
+      periods                    : 이 날짜에 귀속된(시작 시각이 이 날짜인) 휴식 구간 목록
+      count, count_judgement     : 휴식 구간 개수와 판정 (2개 이하 충족)
+      longest, longest_judgement : 가장 긴 휴식 구간(시간)과 판정 (6시간 이상 충족)
+      max_gap, gap_judgement     : 휴식 사이 최대 간격(시간)과 판정 (14시간 이하 충족)
+      lack_reason                : 세 항목이 모두 '기록 부족'일 때 그 이유 (아니면 None)
+    """
+    day_start = date_to_slot(date_text)
+    day_end = day_start + SLOTS_PER_DAY
+    all_periods = extract_rest_periods(slots)
+    # 휴식 구간은 시작 시각이 속한 날짜에 귀속한다
+    periods = [p for p in all_periods if day_start <= p["start_slot"] < day_end]
+
+    count = len(periods)
+    longest = max([p["hours"] for p in periods], default=0)
+    max_gap, gap_judgement = check_gaps(slots, all_periods, day_start, day_end)
+    result = {"periods": periods, "count": count, "longest": longest,
+              "max_gap": max_gap, "lack_reason": None}
+
+    # 하루 전체(00:00~24:00)가 기록되어 있고 휴식 구간이 모두 확정일 때만 판정한다
+    if has_unrecorded(slots, day_start, day_end):
+        result["lack_reason"] = "해당 일자에 미기록 시간이 있어 휴식 구간 규칙을 판정할 수 없습니다."
+    elif any(p["uncertain"] for p in periods):
+        result["lack_reason"] = "휴식 구간 앞뒤가 미기록이라 휴식 구간 길이가 확정되지 않았습니다."
+    if result["lack_reason"]:
+        result["count_judgement"] = LACK
+        result["longest_judgement"] = LACK
+        result["gap_judgement"] = LACK
+        return result
+
+    result["count_judgement"] = OK if count <= MAX_REST_PERIODS else FAIL
+    # 휴식 구간이 하나도 없으면 longest = 0 → 미충족
+    result["longest_judgement"] = OK if longest >= MIN_LONGEST_REST else FAIL
+    result["gap_judgement"] = gap_judgement
+    return result
+
+
+# ---------------------------------------------------------------
+# 6. 일자 종합 평가 (24시간 + 7일 + 휴식 구간 규칙)
+# ---------------------------------------------------------------
+def evaluate_day(slots, date_text):
+    """한 날짜의 모든 판정을 모아 종합 판정과 사유 문구 목록을 돌려준다.
+
+    결과: date, judgement(종합 판정), check_24h, check_7d, rest_rules, reasons(사유 목록)
+    종합 판정: 하나라도 미충족 → 미충족, 아니면 하나라도 기록 부족 → 기록 부족,
+              모두 충족 → 충족 ('해당 없음'은 판정에 영향 없음)
+    """
+    r24 = check_24h(slots, date_text)
+    r7 = check_7d(slots, date_text)
+    rules = check_rest_rules(slots, date_text)
+    judgements = [r24["judgement"], r7["judgement"], rules["count_judgement"],
+                  rules["longest_judgement"], rules["gap_judgement"]]
+    return {
+        "date": date_text,
+        "judgement": combine_judgements(judgements),
+        "check_24h": r24,
+        "check_7d": r7,
+        "rest_rules": rules,
+        "reasons": reasons_24h_7d(r24, r7) + reasons_rest_rules(rules),
+    }
+
+
+def reasons_24h_7d(r24, r7):
+    """24시간·7일 판정이 충족이 아닐 때의 사유 문구를 만든다."""
+    reasons = []
+    if r24["judgement"] == FAIL:
+        reasons.append(f"24시간 기준 휴식 {format_hours(r24['rest'])}시간으로 "
+                       f"{format_hours(r24['shortage'])}시간 부족")
+    elif r24["judgement"] == LACK:
+        reasons.append(f"24시간 기준: 미기록 시간이 있어 판정 불가 "
+                       f"(최소 휴식 {format_hours(r24['rest'])}시간)")
+    if r7["judgement"] == FAIL:
+        reasons.append(f"7일 기준 휴식 합계 {format_hours(r7['rest'])}시간으로 "
+                       f"{format_hours(r7['shortage'])}시간 부족")
+    elif r7["judgement"] == LACK:
+        reasons.append(f"7일 기준: 미기록 {format_hours(r7['unrecorded'])}시간이 있어 판정 불가 "
+                       f"(휴식 합계 {format_hours(r7['rest'])}시간)")
+    return reasons
+
+
+def reasons_rest_rules(rules):
+    """휴식 구간 규칙(a~c) 판정이 충족이 아닐 때의 사유 문구를 만든다."""
+    if rules["lack_reason"]:
+        return [rules["lack_reason"]]   # 세 항목 모두 기록 부족 → 한 문장으로
+    reasons = []
+    if rules["count_judgement"] == FAIL:
+        reasons.append(f"하루 휴식 구간 {rules['count']}개로 기준 {MAX_REST_PERIODS}개 초과")
+    if rules["longest_judgement"] == FAIL:
+        if rules["count"] == 0:
+            reasons.append(f"휴식 구간이 없어 {MIN_LONGEST_REST}시간 연속 휴식 기준 미충족")
+        else:
+            short = MIN_LONGEST_REST - rules["longest"]
+            reasons.append(f"가장 긴 휴식 {format_hours(rules['longest'])}시간으로 "
+                           f"{MIN_LONGEST_REST}시간 연속 휴식 기준에 {format_hours(short)}시간 부족")
+    if rules["gap_judgement"] == FAIL:
+        over = rules["max_gap"] - MAX_REST_GAP
+        reasons.append(f"휴식 사이 간격 {format_hours(rules['max_gap'])}시간으로 "
+                       f"기준 {MAX_REST_GAP}시간을 {format_hours(over)}시간 초과")
+    elif rules["gap_judgement"] == LACK:
+        reasons.append("휴식 사이 간격 안에 미기록 시간이 있어 간격 판정 불가")
+    return reasons
+
+
+# ---------------------------------------------------------------
+# 7. 콘솔 데모 (python rest_calc.py)
 # ---------------------------------------------------------------
 def get_date_range(slots):
     """칸 딕셔너리에서 기록이 있는 첫 날짜와 마지막 날짜 목록을 만든다."""
@@ -258,13 +429,18 @@ def print_crew_table(crew, slots):
     if not slots:
         print("  기록이 없습니다.")
         return
-    print(f"  {'날짜':<10} | {'24h 최소휴식':>8} | {'24h 판정':<6} | {'7일 휴식합계':>8} | 7일 판정")
-    print("  " + "-" * 64)
+    print(f"  {'날짜':<10} | {'24h 최소휴식':>8} | {'24h 판정':<6} | {'7일 휴식합계':>8} | "
+          f"{'7일 판정':<6} | 분할 횟수 | 최장 휴식 | 최대 간격 | 종합 판정")
+    print("  " + "-" * 120)
     for date_text in get_date_range(slots):
-        r24 = check_24h(slots, date_text)
-        r7 = check_7d(slots, date_text)
+        result = evaluate_day(slots, date_text)
+        r24, r7, rules = result["check_24h"], result["check_7d"], result["rest_rules"]
+        gap = "-" if rules["max_gap"] is None else format_hours(rules["max_gap"]) + "시간"
         print(f"  {date_text} | {format_hours(r24['rest']):>10}시간 | "
-              f"{r24['judgement']:<6} | {format_hours(r7['rest']):>10}시간 | {r7['judgement']}")
+              f"{r24['judgement']:<6} | {format_hours(r7['rest']):>10}시간 | "
+              f"{r7['judgement']:<6} | {rules['count']:>3}개({rules['count_judgement']}) | "
+              f"{format_hours(rules['longest']):>4}시간({rules['longest_judgement']}) | "
+              f"{gap:>6}({rules['gap_judgement']}) | {result['judgement']}")
 
 
 def main():
