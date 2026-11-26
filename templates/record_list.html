@@ -74,8 +74,41 @@
     {% if not rows %}
         <div class="alert alert-secondary">조건에 맞는 기록이 없습니다</div>
     {% else %}
-    <!-- 화면이 좁으면 표를 가로로 스크롤할 수 있게 한다 -->
-    <div class="table-responsive">
+    <!-- 스마트폰(768px 미만): 기록 한 건당 카드 하나. PC에서는 숨김 -->
+    <div class="d-md-none">
+        {% for row in rows %}
+        <div class="card mb-2">
+            <div class="card-body py-2">
+                <div class="d-flex justify-content-between align-items-center mb-1">
+                    <span class="badge fs-6 {{ 'bg-success' if row.record_type == 'REST' else 'bg-primary' }}">{{ row.type_name }}</span>
+                    <strong>{{ '%g' | format(row.hours) }}시간</strong>
+                </div>
+                <div class="small">시작: {{ row.start_dt }}</div>
+                <div class="small">
+                    종료: {{ row.end_dt }}
+                    {% if row.next_day %}<span class="text-muted">(다음 날)</span>{% endif %}
+                </div>
+                <!-- 수정·삭제 버튼을 반씩 나눠 크게 -->
+                <div class="row g-2 mt-1">
+                    <div class="col-6">
+                        <a class="btn btn-outline-secondary w-100 touch-btn"
+                           href="{{ url_for('record_edit', record_id=row.id, **back_args) }}">수정</a>
+                    </div>
+                    <div class="col-6">
+                        <form method="post"
+                              action="{{ url_for('record_delete', record_id=row.id, **back_args) }}"
+                              onsubmit="return confirm('이 기록을 삭제할까요?');">
+                            <button type="submit" class="btn btn-outline-danger w-100 touch-btn">삭제</button>
+                        </form>
+                    </div>
+                </div>
+            </div>
+        </div>
+        {% endfor %}
+    </div>
+
+    <!-- PC(768px 이상): 기존 표. 스마트폰에서는 숨김 -->
+    <div class="table-responsive d-none d-md-block">
         <table class="table table-striped align-middle">
             <thead>
                 <tr>

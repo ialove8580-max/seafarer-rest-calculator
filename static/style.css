@@ -1,0 +1,50 @@
+/* style.css - 모든 화면에 공통으로 쓰는 스타일
+   Bootstrap 기본 모양은 그대로 두고, 스마트폰(폭 768px 미만)에서만 손가락으로 쓰기 좋게 키운다. */
+
+/* 날짜별 결과 카드의 한 줄 (항목 이름 왼쪽, 값·배지 오른쪽) */
+.result-line {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.35rem 0;
+    border-bottom: 1px solid #eee;
+}
+.result-line:last-child {
+    border-bottom: none;
+}
+
+/* ---------- 스마트폰 화면 (폭 768px 미만) ---------- */
+@media (max-width: 767.98px) {
+    /* 기록 입력 폼: 입력칸과 버튼을 크게 */
+    .big-form .form-control,
+    .big-form .form-select {
+        font-size: 1.1rem;
+        padding: 0.75rem 1rem;
+    }
+    /* 저장·취소 버튼 (근무/휴식 토글 버튼은 제외하려고 '>' 로 폼 바로 아래 버튼만 고른다) */
+    .big-form > .btn {
+        font-size: 1.1rem;
+        padding: 0.75rem 1rem;
+        width: 100%;            /* 버튼을 한 줄 가득 */
+        margin-bottom: 0.5rem;
+    }
+
+    /* 기록 목록 카드의 수정·삭제 버튼: 손가락으로 누르기 쉬운 크기 (최소 높이 44px) */
+    .touch-btn {
+        min-height: 44px;
+        font-size: 1rem;
+    }
+
+    /* 메뉴를 펼쳤을 때 항목 사이를 넓혀 잘못 누르지 않게 */
+    .navbar-nav .nav-link {
+        padding-top: 0.75rem;
+        padding-bottom: 0.75rem;
+    }
+}
+
+/* 근무/휴식 토글 버튼은 PC·스마트폰 모두 크게 보여 준다 */
+.type-toggle .btn {
+    font-size: 1.1rem;
+    padding: 0.75rem 0;
+}

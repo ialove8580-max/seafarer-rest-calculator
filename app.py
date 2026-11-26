@@ -1,4 +1,7 @@
 # app.py - 웹 화면(라우트)을 담당하는 파일
+import socket   # 폰 접속 모드에서 PC의 IP 주소를 찾을 때 사용
+import sys      # 실행할 때 붙인 옵션(--phone)을 읽을 때 사용
+
 from flask import Flask, abort, flash, redirect, render_template, request, url_for
 
 from db import get_connection, get_crew_records, init_db_if_needed
@@ -541,8 +544,54 @@ def dashboard():
         chart=make_chart_data(rows, summary), compare=compare)
 
 
+# ---------------------------------------------------------------
+# 실행 모드 (PC 전용 / 스마트폰 접속)
+# ---------------------------------------------------------------
+PHONE_PORT = 5000
+
+
+def find_pc_ip():
+    """같은 Wi-Fi의 스마트폰이 접속할 PC의 IPv4 주소를 찾는다.
+
+    UDP 소켓을 외부 주소(8.8.8.8)로 '연결'만 해 보면, 운영체제가 실제로 쓰는
+    네트워크(Wi-Fi 등)의 내 IP를 알려 준다. 실제로 데이터를 보내지는 않는다.
+    """
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        sock.connect(("8.8.8.8", 80))
+        return sock.getsockname()[0]
+    except OSError:
+        return None          # 네트워크에 연결되어 있지 않음
+    finally:
+        sock.close()
+
+
+def print_phone_guide(ip):
+    """스마트폰 접속 방법을 화면(터미널)에 출력한다."""
+    print("=" * 50)
+    print(" 스마트폰 접속 모드")
+    print("=" * 50)
+    if ip:
+        print(f" 스마트폰 브라우저에 입력할 주소: http://{ip}:{PHONE_PORT}")
+    else:
+        print(" PC의 IP 주소를 찾지 못했습니다. Wi-Fi 연결을 확인하세요.")
+        print(" (PowerShell에서 ipconfig 를 실행해 IPv4 주소를 직접 확인할 수 있습니다)")
+    print(" - 스마트폰과 PC가 같은 Wi-Fi에 연결되어 있어야 합니다.")
+    print(" - 서버를 끝내려면 이 창에서 Ctrl+C 를 누르세요.")
+    print("=" * 50)
+
+
 if __name__ == "__main__":
     # 실행할 때 DB 파일이 없으면 자동으로 만든다
     init_db_if_needed()
-    # debug=True: 코드를 고치면 서버가 자동으로 다시 시작된다
-    app.run(debug=True)
+
+    if "--phone" in sys.argv:
+        # python app.py --phone : 같은 Wi-Fi의 스마트폰에서 접속 가능
+        # host=0.0.0.0 은 '다른 기기의 접속도 받는다'는 뜻이다.
+        # 외부에 열리므로 debug는 반드시 끈다(debug=False).
+        print_phone_guide(find_pc_ip())
+        app.run(host="0.0.0.0", port=PHONE_PORT, debug=False)
+    else:
+        # python app.py : 이 PC에서만 접속 (http://127.0.0.1:5000)
+        # debug=True: 코드를 고치면 서버가 자동으로 다시 시작된다
+        app.run(host="127.0.0.1", debug=True)

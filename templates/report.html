@@ -114,8 +114,57 @@
     {% if not rows %}
         <div class="alert alert-secondary">조건에 맞는 날짜가 없습니다.</div>
     {% else %}
-    <!-- 표가 넓으므로 화면이 좁으면 가로로 스크롤한다 -->
-    <div class="table-responsive">
+    <!-- 스마트폰(768px 미만): 날짜 하나당 카드 하나. d-md-none = PC에서는 숨김 -->
+    <div class="d-md-none">
+        {% for row in rows %}
+        {% set r24 = row.check_24h %}
+        {% set r7 = row.check_7d %}
+        {% set rules = row.rest_rules %}
+        <div class="card mb-2">
+            <!-- 카드 상단: 날짜와 종합 판정 -->
+            <div class="card-header d-flex justify-content-between align-items-center">
+                <strong>{{ row.date }}</strong>
+                {{ badge(row.judgement) }}
+            </div>
+            <div class="card-body py-2 small">
+                <div class="result-line">
+                    <span>24시간 (최소 휴식 {{ h(r24.rest) }}시간)</span>
+                    {{ badge(r24.judgement) }}
+                </div>
+                <div class="result-line">
+                    <span>7일 (휴식 합계 {{ h(r7.rest) }}시간)</span>
+                    {{ badge(r7.judgement) }}
+                </div>
+                <div class="result-line">
+                    <span>분할 횟수 ({{ rules.count }}개)</span>
+                    {{ badge(rules.count_judgement) }}
+                </div>
+                <div class="result-line">
+                    <span>6시간 연속 휴식 (최장 {{ h(rules.longest) }}시간)</span>
+                    {{ badge(rules.longest_judgement) }}
+                </div>
+                <div class="result-line">
+                    <span>휴식 간격 (최대 {% if rules.max_gap is none %}-{% else %}{{ h(rules.max_gap) }}시간{% endif %})</span>
+                    {{ badge(rules.gap_judgement) }}
+                </div>
+                <div class="text-muted mt-1">
+                    근무 {{ h(row.hours.work) }}h · 휴식 {{ h(row.hours.rest) }}h ·
+                    <span class="{{ 'text-danger fw-bold' if row.hours.unrecorded > 0 }}">미기록 {{ h(row.hours.unrecorded) }}h</span>
+                </div>
+                {% if row.reasons %}
+                    <ul class="mb-0 mt-1 ps-3">
+                        {% for reason in row.reasons %}
+                            <li>{{ reason }}</li>
+                        {% endfor %}
+                    </ul>
+                {% endif %}
+            </div>
+        </div>
+        {% endfor %}
+    </div>
+
+    <!-- PC(768px 이상): 기존 표. d-none d-md-block = 스마트폰에서는 숨김 -->
+    <div class="table-responsive d-none d-md-block">
         <table class="table table-sm table-bordered align-middle small">
             <thead class="table-light">
                 <tr class="text-nowrap">
