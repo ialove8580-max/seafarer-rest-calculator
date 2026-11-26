@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+
+{% block title %}{{ title }} - 선원 휴식시간 준수 계산기{% endblock %}
+
+{% block content %}
+<!-- 오류 화면: 404(없는 주소·번호), 405(허용되지 않은 요청), 500(내부 오류) 공통 -->
+<div class="alert alert-warning">
+    <h1 class="h5">{{ title }}</h1>
+    <p class="mb-0">{{ message }}</p>
+</div>
+<a class="btn btn-primary" href="{{ url_for('index') }}">홈으로</a>
+<a class="btn btn-outline-secondary" href="{{ url_for('crew_list') }}">선원 관리</a>
+{% endblock %}

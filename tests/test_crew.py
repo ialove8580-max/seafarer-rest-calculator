@@ -133,3 +133,39 @@ def test_delete_cascade(client):
     assert "삭제했습니다" in res.get_data(as_text=True)
     assert count("crew") == 0
     assert count("records") == 0
+
+
+# ---------------------------------------------------------------
+# 존재하지 않는 선원·기록 번호로 접근했을 때 (11단계 점검에서 추가)
+# ---------------------------------------------------------------
+def test_unknown_crew_shows_korean_404(client):
+    """없는 선원 번호로 수정 화면에 들어가면 한글 안내가 있는 404 화면이 나온다."""
+    res = client.get("/crew/999/edit")
+    html = res.get_data(as_text=True)
+    assert res.status_code == 404
+    assert "페이지를 찾을 수 없습니다" in html
+    assert "Not Found" not in html
+
+
+def test_get_on_delete_url_shows_korean_405(client):
+    """삭제 주소를 주소창에 직접 입력(GET)하면 한글 안내가 있는 405 화면이 나온다."""
+    add_crew(client)
+    res = client.get("/crew/1/delete")
+    assert res.status_code == 405
+    assert "허용되지 않은 요청입니다" in res.get_data(as_text=True)
+    assert count("crew") == 1   # 삭제되지 않았다
+
+
+def test_too_big_id_does_not_crash(client):
+    """SQLite 정수 범위를 넘는 번호를 넣어도 500 오류 없이 처리된다."""
+    add_crew(client)   # 선원이 있어야 기록 입력 폼(오류 안내 포함)이 보인다
+    big = "99999999999999999999"
+    assert client.get(f"/crew/{big}/edit").status_code == 404
+    assert client.get(f"/records/{big}/edit").status_code == 404
+    for page in ["/records", "/report", "/dashboard"]:
+        assert client.get(f"{page}?crew_id={big}").status_code == 200
+    res = client.post("/records/new", data={
+        "crew_id": big, "record_type": "REST", "start_date": "2025-09-01",
+        "start_time": "08:00", "end_time": "09:00"})
+    assert res.status_code == 200
+    assert "선택한 선원을 찾을 수 없습니다" in res.get_data(as_text=True)

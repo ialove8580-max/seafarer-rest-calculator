@@ -32,8 +32,15 @@ def index():
 # 선원 관리 (기능01)
 # ---------------------------------------------------------------
 
+# SQLite가 저장할 수 있는 가장 큰 정수. 이보다 큰 번호는 DB에 넣으면 오류가 나므로
+# 미리 '없는 번호'로 처리한다. (예: 주소에 crew_id=99999999999999999999 입력)
+MAX_DB_ID = 9223372036854775807
+
+
 def find_crew(crew_id):
     """선원 한 명을 찾아 돌려준다. 없으면 None."""
+    if crew_id > MAX_DB_ID:
+        return None
     conn = get_connection()
     crew = conn.execute("SELECT * FROM crew WHERE id = ?", (crew_id,)).fetchone()
     conn.close()
@@ -311,6 +318,8 @@ def record_list():
 
 def get_record(record_id):
     """기록 하나를 찾아 돌려준다. 없으면 404 화면을 보여 준다."""
+    if record_id > MAX_DB_ID:
+        abort(404)
     conn = get_connection()
     record = conn.execute("SELECT * FROM records WHERE id = ?", (record_id,)).fetchone()
     conn.close()
@@ -542,6 +551,30 @@ def dashboard():
         selected=selected, has_records=bool(slots), rows=rows, summary=summary,
         fail_rows=[row for row in rows if row["judgement"] == FAIL],
         chart=make_chart_data(rows, summary), compare=compare)
+
+
+# ---------------------------------------------------------------
+# 오류 화면 (Flask 기본 영어 화면 대신 한글 안내를 보여 준다)
+# ---------------------------------------------------------------
+@app.errorhandler(404)
+def page_not_found(error):
+    """없는 주소나 없는 선원·기록 번호로 접근했을 때"""
+    return render_template("error.html", title="페이지를 찾을 수 없습니다",
+                           message="주소가 잘못되었거나, 이미 삭제된 선원·기록입니다."), 404
+
+
+@app.errorhandler(405)
+def method_not_allowed(error):
+    """삭제 주소를 주소창에 직접 입력하는 등 허용되지 않은 방식으로 요청했을 때"""
+    return render_template("error.html", title="허용되지 않은 요청입니다",
+                           message="화면의 버튼을 눌러서 진행해 주세요."), 405
+
+
+@app.errorhandler(500)
+def server_error(error):
+    """프로그램 내부 오류 (스마트폰 접속 모드처럼 debug가 꺼져 있을 때 보인다)"""
+    return render_template("error.html", title="처리 중 오류가 발생했습니다",
+                           message="잠시 후 다시 시도해 주세요."), 500
 
 
 # ---------------------------------------------------------------
