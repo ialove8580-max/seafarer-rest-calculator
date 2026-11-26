@@ -64,6 +64,9 @@
 {% else %}
     <!-- 합계: 지금 표에 보이는 기록만 더한다. %g는 8.0을 8로 보여 준다 -->
     <div class="mb-2">
+        <!-- 지금 고른 선원·기간으로 결과 화면을 연다 (기간이 비면 전체 기록 기간) -->
+        <a class="btn btn-outline-primary btn-sm float-end"
+           href="{{ url_for('report', crew_id=filters.crew_id, date_from=filters.date_from, date_to=filters.date_to) }}">결과 보기</a>
         <span class="badge bg-primary">근무 합계 {{ '%g' | format(work_total) }}시간</span>
         <span class="badge bg-success">휴식 합계 {{ '%g' | format(rest_total) }}시간</span>
     </div>

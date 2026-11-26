@@ -1,0 +1,185 @@
+{% extends "base.html" %}
+
+{% block title %}결과 확인 - 선원 휴식시간 준수 계산기{% endblock %}
+
+{# 판정 배지: 충족=초록 ✅, 미충족=빨강 ❌, 기록 부족=노랑 ⚠️ #}
+{% macro badge(judgement) %}
+    {% if judgement == '충족' %}
+        <span class="badge bg-success">✅ 충족</span>
+    {% elif judgement == '미충족' %}
+        <span class="badge bg-danger">❌ 미충족</span>
+    {% elif judgement == '기록 부족' %}
+        <span class="badge bg-warning text-dark">⚠️ 기록 부족</span>
+    {% else %}
+        <span class="badge bg-secondary">{{ judgement }}</span>
+    {% endif %}
+{% endmacro %}
+
+{# 시간 숫자를 보기 좋게: 8.0 → 8, 10.5 → 10.5 #}
+{% macro h(value) %}{{ '%g' | format(value) }}{% endmacro %}
+
+{% block content %}
+<h1 class="h4 mb-3">결과 확인</h1>
+
+<!-- 조회 조건: 선원(필수), 기간(비우면 첫 기록일~마지막 기록일) -->
+<form method="get" action="{{ url_for('report') }}" class="card card-body mb-3">
+    <div class="row g-2">
+        <div class="col-12 col-md-6">
+            <label for="crew_id" class="form-label small mb-1">선원 (필수)</label>
+            <select class="form-select" id="crew_id" name="crew_id" required>
+                <option value="">-- 선원 선택 --</option>
+                {% for crew in crews %}
+                    <option value="{{ crew.id }}" {% if crew.id|string == filters.crew_id %}selected{% endif %}>
+                        {{ crew.vessel_name }} / {{ crew.name }} ({{ crew.rank }})
+                    </option>
+                {% endfor %}
+            </select>
+        </div>
+        <div class="col-6 col-md-3">
+            <label for="date_from" class="form-label small mb-1">시작일</label>
+            <input type="date" class="form-control" id="date_from" name="date_from"
+                   value="{{ filters.date_from }}">
+        </div>
+        <div class="col-6 col-md-3">
+            <label for="date_to" class="form-label small mb-1">종료일</label>
+            <input type="date" class="form-control" id="date_to" name="date_to"
+                   value="{{ filters.date_to }}">
+        </div>
+    </div>
+    <div class="form-text">기간을 비워 두면 그 선원의 첫 기록일부터 마지막 기록일까지 보여 줍니다.</div>
+    <div class="mt-2">
+        <button type="submit" class="btn btn-primary btn-sm">조회</button>
+        <a class="btn btn-outline-secondary btn-sm"
+           href="{{ url_for('report', crew_id=filters.crew_id) }}">기간 초기화</a>
+    </div>
+</form>
+
+{% if errors %}
+    <div class="alert alert-danger">
+        <ul class="mb-0">
+            {% for error in errors %}
+                <li>{{ error }}</li>
+            {% endfor %}
+        </ul>
+    </div>
+{% elif not selected %}
+    <div class="alert alert-secondary">결과를 볼 선원을 선택해 주세요.</div>
+{% elif not has_records and not (filters.date_from and filters.date_to) %}
+    <div class="alert alert-secondary">
+        이 선원의 기록이 없습니다. 기간을 직접 고르거나
+        <a href="{{ url_for('record_new', crew_id=selected.id) }}">기록을 입력</a>해 주세요.
+    </div>
+{% else %}
+    <!-- 상단 요약 (필터와 상관없이 조회 기간 전체 기준) -->
+    <div class="row g-2 mb-3 text-center">
+        <div class="col-6 col-md-3">
+            <div class="card card-body py-2">
+                <div class="small text-muted">조회 일수</div>
+                <div class="fs-4 fw-bold">{{ summary.total }}일</div>
+            </div>
+        </div>
+        <div class="col-6 col-md-3">
+            <div class="card card-body py-2 border-success">
+                <div class="small text-muted">✅ 충족</div>
+                <div class="fs-4 fw-bold text-success">{{ summary.ok }}일</div>
+            </div>
+        </div>
+        <div class="col-6 col-md-3">
+            <div class="card card-body py-2 border-danger">
+                <div class="small text-muted">❌ 미충족</div>
+                <div class="fs-4 fw-bold text-danger">{{ summary.fail }}일</div>
+            </div>
+        </div>
+        <div class="col-6 col-md-3">
+            <div class="card card-body py-2 border-warning">
+                <div class="small text-muted">⚠️ 기록 부족</div>
+                <div class="fs-4 fw-bold">{{ summary.lack }}일</div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 필터 버튼: 주소에 result 값을 붙여 다시 조회한다 -->
+    {% set base_args = {'crew_id': filters.crew_id, 'date_from': filters.date_from, 'date_to': filters.date_to} %}
+    <div class="btn-group btn-group-sm flex-wrap mb-2" role="group" aria-label="판정 필터">
+        <a class="btn {{ 'btn-dark' if filters.result not in result_filters else 'btn-outline-dark' }}"
+           href="{{ url_for('report', **base_args) }}">전체</a>
+        <a class="btn {{ 'btn-danger' if filters.result == 'FAIL' else 'btn-outline-danger' }}"
+           href="{{ url_for('report', result='FAIL', **base_args) }}">미충족만</a>
+        <a class="btn {{ 'btn-warning' if filters.result == 'LACK' else 'btn-outline-warning' }}"
+           href="{{ url_for('report', result='LACK', **base_args) }}">기록 부족만</a>
+        <a class="btn {{ 'btn-success' if filters.result == 'OK' else 'btn-outline-success' }}"
+           href="{{ url_for('report', result='OK', **base_args) }}">충족만</a>
+    </div>
+
+    {% if not rows %}
+        <div class="alert alert-secondary">조건에 맞는 날짜가 없습니다.</div>
+    {% else %}
+    <!-- 표가 넓으므로 화면이 좁으면 가로로 스크롤한다 -->
+    <div class="table-responsive">
+        <table class="table table-sm table-bordered align-middle small">
+            <thead class="table-light">
+                <tr class="text-nowrap">
+                    <th rowspan="2">날짜</th>
+                    <th rowspan="2">종합 판정</th>
+                    <th rowspan="2" class="text-end">근무(h)</th>
+                    <th rowspan="2" class="text-end">휴식(h)</th>
+                    <th rowspan="2" class="text-end">미기록(h)</th>
+                    <th colspan="2" class="text-center">24시간 기준</th>
+                    <th colspan="2" class="text-center">7일 기준</th>
+                    <th rowspan="2">분할 횟수</th>
+                    <th rowspan="2">최장 휴식</th>
+                    <th rowspan="2">최대 간격</th>
+                    <th rowspan="2">사유</th>
+                </tr>
+                <tr class="text-nowrap">
+                    <th class="text-end">최소 휴식</th>
+                    <th>판정</th>
+                    <th class="text-end">휴식 합계</th>
+                    <th>판정</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for row in rows %}
+                {% set r24 = row.check_24h %}
+                {% set r7 = row.check_7d %}
+                {% set rules = row.rest_rules %}
+                <tr>
+                    <td class="text-nowrap">{{ row.date }}</td>
+                    <td class="text-nowrap">{{ badge(row.judgement) }}</td>
+                    <td class="text-end">{{ h(row.hours.work) }}</td>
+                    <td class="text-end">{{ h(row.hours.rest) }}</td>
+                    <td class="text-end {{ 'text-danger fw-bold' if row.hours.unrecorded > 0 }}">{{ h(row.hours.unrecorded) }}</td>
+                    <td class="text-end text-nowrap">{{ h(r24.rest) }}시간</td>
+                    <td class="text-nowrap">{{ badge(r24.judgement) }}</td>
+                    <td class="text-end text-nowrap">{{ h(r7.rest) }}시간</td>
+                    <td class="text-nowrap">{{ badge(r7.judgement) }}</td>
+                    <td class="text-nowrap">{{ rules.count }}개 {{ badge(rules.count_judgement) }}</td>
+                    <td class="text-nowrap">{{ h(rules.longest) }}시간 {{ badge(rules.longest_judgement) }}</td>
+                    <td class="text-nowrap">
+                        {% if rules.max_gap is none %}-{% else %}{{ h(rules.max_gap) }}시간{% endif %}
+                        {{ badge(rules.gap_judgement) }}
+                    </td>
+                    <td style="min-width: 16rem;">
+                        {% if row.reasons %}
+                            <ul class="mb-0 ps-3">
+                                {% for reason in row.reasons %}
+                                    <li>{{ reason }}</li>
+                                {% endfor %}
+                            </ul>
+                        {% else %}
+                            <span class="text-muted">-</span>
+                        {% endif %}
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    <div class="form-text">
+        근무·휴식·미기록 시간은 달력상 그날 00:00~24:00 기준입니다.
+        7일 기준은 그날을 포함한 앞 7일(D-6일 00:00 ~ D+1일 00:00)의 휴식 합계입니다.
+        기록이 없는 시간은 휴식으로 계산하지 않습니다.
+    </div>
+    {% endif %}
+{% endif %}
+{% endblock %}

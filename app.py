@@ -1,7 +1,11 @@
 # app.py - 웹 화면(라우트)을 담당하는 파일
 from flask import Flask, abort, flash, redirect, render_template, request, url_for
 
-from db import get_connection, init_db_if_needed
+from db import get_connection, get_crew_records, init_db_if_needed
+from rest_calc import (
+    FAIL, LACK, OK, count_day_hours, evaluate_day, get_date_range, make_date_list,
+    records_to_slots,
+)
 from validation import (
     RANKS, RECORD_TYPES, build_record_period, clean_crew_form, clean_record_form,
     find_overlaps, is_next_day, overlap_errors, parse_date, record_hours,
@@ -372,6 +376,76 @@ def record_delete(record_id):
     flash(f"{type_name} 기록을 삭제했습니다: {record['start_dt']} ~ {record['end_dt']}",
           "success")
     return redirect(url_for("record_list", **back_args))
+
+
+# ---------------------------------------------------------------
+# 결과 확인 (기능06)
+#   판정은 모두 rest_calc.evaluate_day()가 한다. 여기서는 화면에 보여 줄 값만 모은다.
+# ---------------------------------------------------------------
+
+MAX_REPORT_DAYS = 366   # 한 번에 조회할 수 있는 최대 일수 (너무 긴 기간은 느려지므로)
+
+# 필터 버튼: 주소의 result 값 → 보여 줄 판정
+RESULT_FILTERS = {"FAIL": FAIL, "LACK": LACK, "OK": OK}
+
+
+def get_report_filters(args, slots):
+    """조회 조건을 꺼낸다. 기간이 비어 있으면 그 선원의 첫 기록일~마지막 기록일로 채운다."""
+    filters = {
+        "crew_id": args.get("crew_id", "").strip(),
+        "date_from": args.get("date_from", "").strip(),
+        "date_to": args.get("date_to", "").strip(),
+        "result": args.get("result", "").strip(),
+    }
+    if slots:
+        dates = get_date_range(slots)   # 기록이 있는 첫 날짜 ~ 마지막 날짜
+        if not filters["date_from"]:
+            filters["date_from"] = dates[0]
+        if not filters["date_to"]:
+            filters["date_to"] = dates[-1]
+    return filters
+
+
+def make_report_row(slots, date_text):
+    """하루치 판정 결과와 그날 00:00~24:00의 근무·휴식·미기록 시간을 묶는다."""
+    row = evaluate_day(slots, date_text)   # 판정은 rest_calc에 맡긴다
+    row["hours"] = count_day_hours(slots, date_text)
+    return row
+
+
+def count_results(rows):
+    """상단 요약: 조회 일수와 판정별 일수"""
+    judgements = [row["judgement"] for row in rows]
+    return {"total": len(rows), "ok": judgements.count(OK),
+            "fail": judgements.count(FAIL), "lack": judgements.count(LACK)}
+
+
+@app.route("/report")
+def report():
+    """선원·기간을 골라 일자별 충족/미충족/기록 부족을 보여 준다."""
+    crew_id = request.args.get("crew_id", "").strip()
+    selected = find_crew(int(crew_id)) if crew_id.isdigit() else None
+    slots = records_to_slots(get_crew_records(selected["id"])) if selected else {}
+    filters = get_report_filters(request.args, slots)
+
+    errors = check_filters(filters)
+    rows = []
+    if selected and not errors and filters["date_from"] and filters["date_to"]:
+        dates = make_date_list(filters["date_from"], filters["date_to"])
+        if len(dates) > MAX_REPORT_DAYS:
+            errors.append(f"조회 기간은 최대 {MAX_REPORT_DAYS}일까지 가능합니다.")
+        else:
+            rows = [make_report_row(slots, d) for d in dates]
+
+    summary = count_results(rows)
+    shown = RESULT_FILTERS.get(filters["result"])   # None이면 전체
+    if shown:
+        rows = [row for row in rows if row["judgement"] == shown]
+
+    return render_template(
+        "report.html", crews=get_all_crews(), filters=filters, errors=errors,
+        selected=selected, has_records=bool(slots), rows=rows, summary=summary,
+        result_filters=RESULT_FILTERS)
 
 
 if __name__ == "__main__":

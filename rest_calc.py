@@ -325,10 +325,13 @@ def check_rest_rules(slots, date_text):
               "max_gap": max_gap, "lack_reason": None}
 
     # 하루 전체(00:00~24:00)가 기록되어 있고 휴식 구간이 모두 확정일 때만 판정한다
-    if has_unrecorded(slots, day_start, day_end):
-        result["lack_reason"] = "해당 일자에 미기록 시간이 있어 휴식 구간 규칙을 판정할 수 없습니다."
+    _, unrecorded = count_window(slots, day_start, day_end)
+    if unrecorded > 0:
+        result["lack_reason"] = (f"휴식 구간 규칙: 그날 기록 없는 시간 "
+                                 f"{format_hours(slots_to_hours(unrecorded))}시간 때문에 판정 불가")
     elif any(p["uncertain"] for p in periods):
-        result["lack_reason"] = "휴식 구간 앞뒤가 미기록이라 휴식 구간 길이가 확정되지 않았습니다."
+        result["lack_reason"] = ("휴식 구간 규칙: 휴식 구간 앞뒤에 기록 없는 시간이 있어 "
+                                 "휴식 길이가 확정되지 않아 판정 불가")
     if result["lack_reason"]:
         result["count_judgement"] = LACK
         result["longest_judgement"] = LACK
@@ -374,14 +377,14 @@ def reasons_24h_7d(r24, r7):
         reasons.append(f"24시간 기준 휴식 {format_hours(r24['rest'])}시간으로 "
                        f"{format_hours(r24['shortage'])}시간 부족")
     elif r24["judgement"] == LACK:
-        reasons.append(f"24시간 기준: 미기록 시간이 있어 판정 불가 "
-                       f"(최소 휴식 {format_hours(r24['rest'])}시간)")
+        reasons.append(f"24시간 기준: 기록 없는 시간 {format_hours(r24['unrecorded'])}시간 "
+                       f"때문에 판정 불가 (최소 휴식 {format_hours(r24['rest'])}시간)")
     if r7["judgement"] == FAIL:
         reasons.append(f"7일 기준 휴식 합계 {format_hours(r7['rest'])}시간으로 "
                        f"{format_hours(r7['shortage'])}시간 부족")
     elif r7["judgement"] == LACK:
-        reasons.append(f"7일 기준: 미기록 {format_hours(r7['unrecorded'])}시간이 있어 판정 불가 "
-                       f"(휴식 합계 {format_hours(r7['rest'])}시간)")
+        reasons.append(f"7일 기준: 기록 없는 시간 {format_hours(r7['unrecorded'])}시간 "
+                       f"때문에 판정 불가 (휴식 합계 {format_hours(r7['rest'])}시간)")
     return reasons
 
 
@@ -404,8 +407,35 @@ def reasons_rest_rules(rules):
         reasons.append(f"휴식 사이 간격 {format_hours(rules['max_gap'])}시간으로 "
                        f"기준 {MAX_REST_GAP}시간을 {format_hours(over)}시간 초과")
     elif rules["gap_judgement"] == LACK:
-        reasons.append("휴식 사이 간격 안에 미기록 시간이 있어 간격 판정 불가")
+        reasons.append("휴식 사이 간격 안에 기록 없는 시간이 있어 간격 판정 불가")
     return reasons
+
+
+# ---------------------------------------------------------------
+# 6-1. 달력상 하루(00:00~24:00)의 근무·휴식·미기록 시간 (결과 화면 표시용)
+# ---------------------------------------------------------------
+def count_day_hours(slots, date_text):
+    """그날 00:00~24:00의 근무·휴식·미기록 시간을 센다.
+
+    결과 예: {"work": 8.0, "rest": 16.0, "unrecorded": 0.0}
+    (세 값을 더하면 항상 24시간)
+    """
+    day_start = date_to_slot(date_text)
+    rest, unrecorded = count_window(slots, day_start, day_start + SLOTS_PER_DAY)
+    work = SLOTS_PER_DAY - rest - unrecorded
+    return {"work": slots_to_hours(work), "rest": slots_to_hours(rest),
+            "unrecorded": slots_to_hours(unrecorded)}
+
+
+def make_date_list(date_from, date_to):
+    """'YYYY-MM-DD' 시작일부터 종료일까지(둘 다 포함) 날짜 문자열 목록을 만든다."""
+    day = datetime.strptime(date_from, DATE_FORMAT).date()
+    last = datetime.strptime(date_to, DATE_FORMAT).date()
+    dates = []
+    while day <= last:
+        dates.append(day.strftime(DATE_FORMAT))
+        day += timedelta(days=1)
+    return dates
 
 
 # ---------------------------------------------------------------

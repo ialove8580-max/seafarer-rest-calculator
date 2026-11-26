@@ -27,6 +27,8 @@
                     <td>{{ crew.name }}</td>
                     <td>{{ crew.rank }}</td>
                     <td class="text-end text-nowrap">
+                        <a class="btn btn-outline-primary btn-sm"
+                           href="{{ url_for('report', crew_id=crew.id) }}">결과 보기</a>
                         <a class="btn btn-outline-secondary btn-sm"
                            href="{{ url_for('crew_edit', crew_id=crew.id) }}">수정</a>
                         <!-- 삭제는 POST로 보내고, 보내기 전에 확인창을 띄운다 -->
