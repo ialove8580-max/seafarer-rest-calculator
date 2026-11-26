@@ -6,29 +6,72 @@
 <div class="d-flex justify-content-between align-items-center mb-3">
     <h1 class="h4 mb-0">근무·휴식 기록 목록</h1>
     <a class="btn btn-primary btn-sm"
-       href="{{ url_for('record_new', crew_id=crew_id) }}">+ 기록 입력</a>
+       href="{{ url_for('record_new', crew_id=filters.crew_id) }}">+ 기록 입력</a>
 </div>
 
-<!-- 선원 선택: 목록에서 고르면 바로 그 선원의 기록을 보여 준다 -->
-<form method="get" action="{{ url_for('record_list') }}" class="mb-3" style="max-width: 480px;">
-    <div class="input-group">
-        <select class="form-select" name="crew_id" onchange="this.form.submit()" aria-label="선원 선택">
-            <option value="">-- 선원 선택 --</option>
-            {% for crew in crews %}
-                <option value="{{ crew.id }}" {% if crew.id|string == crew_id %}selected{% endif %}>
-                    {{ crew.vessel_name }} / {{ crew.name }} ({{ crew.rank }})
-                </option>
-            {% endfor %}
-        </select>
-        <button type="submit" class="btn btn-outline-primary">보기</button>
+<!-- 필터: 선원(필수), 기간(선택), 구분(전체/근무/휴식) -->
+<form method="get" action="{{ url_for('record_list') }}" class="card card-body mb-3">
+    <div class="row g-2">
+        <div class="col-12 col-md-4">
+            <label for="crew_id" class="form-label small mb-1">선원 (필수)</label>
+            <select class="form-select" id="crew_id" name="crew_id" required>
+                <option value="">-- 선원 선택 --</option>
+                {% for crew in crews %}
+                    <option value="{{ crew.id }}" {% if crew.id|string == filters.crew_id %}selected{% endif %}>
+                        {{ crew.vessel_name }} / {{ crew.name }} ({{ crew.rank }})
+                    </option>
+                {% endfor %}
+            </select>
+        </div>
+        <div class="col-6 col-md-3">
+            <label for="date_from" class="form-label small mb-1">시작일</label>
+            <input type="date" class="form-control" id="date_from" name="date_from"
+                   value="{{ filters.date_from }}">
+        </div>
+        <div class="col-6 col-md-3">
+            <label for="date_to" class="form-label small mb-1">종료일</label>
+            <input type="date" class="form-control" id="date_to" name="date_to"
+                   value="{{ filters.date_to }}">
+        </div>
+        <div class="col-12 col-md-2">
+            <label for="record_type" class="form-label small mb-1">구분</label>
+            <select class="form-select" id="record_type" name="record_type">
+                <option value="">전체</option>
+                {% for code, label in record_types.items() %}
+                    <option value="{{ code }}" {% if code == filters.record_type %}selected{% endif %}>{{ label }}</option>
+                {% endfor %}
+            </select>
+        </div>
+    </div>
+    <div class="form-text">기간은 기록의 시작일시가 속한 날짜를 기준으로 찾습니다.</div>
+    <div class="mt-2">
+        <button type="submit" class="btn btn-primary btn-sm">조회</button>
+        <a class="btn btn-outline-secondary btn-sm"
+           href="{{ url_for('record_list', crew_id=filters.crew_id) }}">필터 초기화</a>
     </div>
 </form>
 
-{% if not selected %}
+{% if errors %}
+    <div class="alert alert-danger">
+        <ul class="mb-0">
+            {% for error in errors %}
+                <li>{{ error }}</li>
+            {% endfor %}
+        </ul>
+    </div>
+{% elif not selected %}
     <div class="alert alert-secondary">기록을 볼 선원을 선택해 주세요.</div>
-{% elif not rows %}
-    <div class="alert alert-secondary">{{ selected.name }} 선원의 기록이 없습니다.</div>
 {% else %}
+    <!-- 합계: 지금 표에 보이는 기록만 더한다. %g는 8.0을 8로 보여 준다 -->
+    <div class="mb-2">
+        <span class="badge bg-primary">근무 합계 {{ '%g' | format(work_total) }}시간</span>
+        <span class="badge bg-success">휴식 합계 {{ '%g' | format(rest_total) }}시간</span>
+    </div>
+
+    {% if not rows %}
+        <div class="alert alert-secondary">조건에 맞는 기록이 없습니다</div>
+    {% else %}
+    <!-- 화면이 좁으면 표를 가로로 스크롤할 수 있게 한다 -->
     <div class="table-responsive">
         <table class="table table-striped align-middle">
             <thead>
@@ -37,6 +80,7 @@
                     <th>종료일시</th>
                     <th>구분</th>
                     <th class="text-end">길이(시간)</th>
+                    <th class="text-end">관리</th>
                 </tr>
             </thead>
             <tbody>
@@ -48,15 +92,25 @@
                         {% if row.next_day %}<span class="text-muted small">(다음 날)</span>{% endif %}
                     </td>
                     <td>
-                        <!-- 근무는 회색, 휴식은 초록색 배지 -->
-                        <span class="badge {{ 'bg-success' if row.record_type == 'REST' else 'bg-secondary' }}">{{ row.type_name }}</span>
+                        <!-- 근무는 파란색, 휴식은 초록색 배지 -->
+                        <span class="badge {{ 'bg-success' if row.record_type == 'REST' else 'bg-primary' }}">{{ row.type_name }}</span>
                     </td>
-                    <!-- %g: 8.0은 8, 1.5는 1.5로 표시 -->
                     <td class="text-end">{{ '%g' | format(row.hours) }}</td>
+                    <td class="text-end text-nowrap">
+                        <!-- 수정·삭제 주소에 지금 필터를 붙여 두면 끝난 뒤 같은 목록으로 돌아온다 -->
+                        <a class="btn btn-outline-secondary btn-sm"
+                           href="{{ url_for('record_edit', record_id=row.id, **back_args) }}">수정</a>
+                        <form class="d-inline" method="post"
+                              action="{{ url_for('record_delete', record_id=row.id, **back_args) }}"
+                              onsubmit="return confirm('이 기록을 삭제할까요?');">
+                            <button type="submit" class="btn btn-outline-danger btn-sm">삭제</button>
+                        </form>
+                    </td>
                 </tr>
                 {% endfor %}
             </tbody>
         </table>
     </div>
+    {% endif %}
 {% endif %}
 {% endblock %}

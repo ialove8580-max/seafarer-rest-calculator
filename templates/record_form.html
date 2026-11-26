@@ -1,9 +1,10 @@
 {% extends "base.html" %}
 
-{% block title %}기록 입력 - 선원 휴식시간 준수 계산기{% endblock %}
+{% block title %}{{ '기록 수정' if record else '기록 입력' }} - 선원 휴식시간 준수 계산기{% endblock %}
 
 {% block content %}
-<h1 class="h4 mb-3">근무·휴식 기록 입력</h1>
+<!-- record가 있으면 수정 화면, 없으면 새 입력 화면 -->
+<h1 class="h4 mb-3">근무·휴식 기록 {{ '수정' if record else '입력' }}</h1>
 
 {% if not crews %}
     <!-- 선원이 없으면 기록을 입력할 수 없으므로 먼저 등록하도록 안내 -->
@@ -24,9 +25,19 @@
     </div>
 {% endif %}
 
-<form method="post" action="{{ url_for('record_new') }}" style="max-width: 480px;">
+{% if record %}
+    {% set form_action = url_for('record_edit', record_id=record.id, **back_args) %}
+{% else %}
+    {% set form_action = url_for('record_new') %}
+{% endif %}
+<form method="post" action="{{ form_action }}" style="max-width: 480px;">
     <div class="mb-3">
         <label for="crew_id" class="form-label">선원</label>
+        {% if record %}
+        <!-- 수정할 때는 선원을 바꿀 수 없으므로 읽기 전용으로 보여 준다 -->
+        <input type="text" class="form-control" id="crew_id" readonly
+               value="{{ crew.vessel_name }} / {{ crew.name }} ({{ crew.rank }})">
+        {% else %}
         <select class="form-select" id="crew_id" name="crew_id" required>
             <option value="">-- 선원 선택 --</option>
             {% for crew in crews %}
@@ -35,6 +46,7 @@
                 </option>
             {% endfor %}
         </select>
+        {% endif %}
     </div>
 
     <div class="mb-3">
@@ -74,9 +86,14 @@
         종료 시각이 시작 시각보다 이르면 종료는 다음 날로 계산됩니다.
     </div>
 
-    <button type="submit" class="btn btn-primary">저장</button>
+    <button type="submit" class="btn btn-primary">{{ '수정 저장' if record else '저장' }}</button>
+    {% if record %}
+    <a class="btn btn-outline-secondary"
+       href="{{ url_for('record_list', **back_args) }}">취소</a>
+    {% else %}
     <a class="btn btn-outline-secondary"
        href="{{ url_for('record_list', crew_id=data.crew_id) }}">기록 목록 보기</a>
+    {% endif %}
 </form>
 {% endif %}
 {% endblock %}

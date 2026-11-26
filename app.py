@@ -4,8 +4,8 @@ from flask import Flask, abort, flash, redirect, render_template, request, url_f
 from db import get_connection, init_db_if_needed
 from validation import (
     RANKS, RECORD_TYPES, build_record_period, clean_crew_form, clean_record_form,
-    find_overlaps, is_next_day, overlap_errors, record_hours, validate_crew,
-    validate_record,
+    find_overlaps, is_next_day, overlap_errors, parse_date, record_hours,
+    validate_crew, validate_record,
 )
 
 app = Flask(__name__)
@@ -150,8 +150,9 @@ def load_records(crew_id):
     return rows
 
 
-def check_record_form(data):
-    """입력값 검증 + 선원 존재 확인 + 겹침 검사를 하고 오류 목록을 돌려준다."""
+def check_record_form(data, exclude_id=None):
+    """입력값 검증 + 선원 존재 확인 + 겹침 검사를 하고 오류 목록을 돌려준다.
+    수정할 때는 자기 자신(exclude_id)은 겹침 검사에서 뺀다."""
     errors = validate_record(data)
     if errors:
         return errors
@@ -159,7 +160,9 @@ def check_record_form(data):
         return ["선택한 선원을 찾을 수 없습니다."]
     start_dt, end_dt = build_record_period(
         data["start_date"], data["start_time"], data["end_time"])
-    overlaps = find_overlaps(start_dt, end_dt, load_records(int(data["crew_id"])))
+    # 자기 자신을 뺀 나머지 기록들과만 비교한다
+    others = [r for r in load_records(int(data["crew_id"])) if r["id"] != exclude_id]
+    overlaps = find_overlaps(start_dt, end_dt, others)
     return overlap_errors(overlaps)
 
 
@@ -204,12 +207,73 @@ def record_new():
 
     # 처음 열었거나 오류가 있으면 폼을 다시 보여 준다 (입력값 유지)
     return render_template("record_form.html", data=data, errors=errors,
-                           crews=get_all_crews(), record_types=RECORD_TYPES)
+                           crews=get_all_crews(), record_types=RECORD_TYPES,
+                           record=None)
+
+
+# ---------------------------------------------------------------
+# 근무·휴식 기록 조회·수정·삭제 (기능07)
+# ---------------------------------------------------------------
+
+def get_filters(args):
+    """주소(쿼리스트링)에서 목록 필터 값을 꺼낸다.
+    수정·삭제 후 '원래 보던 목록'으로 돌아갈 때도 이 값을 그대로 넘긴다."""
+    return {
+        "crew_id": args.get("crew_id", "").strip(),
+        "date_from": args.get("date_from", "").strip(),
+        "date_to": args.get("date_to", "").strip(),
+        "record_type": args.get("record_type", "").strip(),
+    }
+
+
+def filter_args(filters):
+    """빈 값은 빼고 주소에 붙일 필터만 돌려준다. (주소를 짧게 하려고)"""
+    return {key: value for key, value in filters.items() if value != ""}
+
+
+def check_filters(filters):
+    """기간 필터를 검사해서 오류 문구 목록을 돌려준다."""
+    errors = []
+    for key, label in [("date_from", "시작일"), ("date_to", "종료일")]:
+        if filters[key] and parse_date(filters[key]) is None:
+            errors.append(f"{label} 형식이 올바르지 않습니다. (예: 2025-09-01)")
+    if not errors and filters["date_from"] and filters["date_to"]:
+        if filters["date_from"] > filters["date_to"]:
+            errors.append("시작일이 종료일보다 늦습니다.")
+    return errors
+
+
+def search_records(filters):
+    """필터 조건에 맞는 기록을 시작일시 순으로 돌려준다.
+    기간은 '시작일시가 속한 날짜' 기준으로 거른다."""
+    sql = "SELECT * FROM records WHERE crew_id = ?"
+    params = [int(filters["crew_id"])]
+    if filters["date_from"]:
+        sql += " AND start_dt >= ?"
+        params.append(filters["date_from"] + " 00:00")
+    if filters["date_to"]:
+        sql += " AND start_dt <= ?"
+        params.append(filters["date_to"] + " 23:59")
+    if filters["record_type"] in RECORD_TYPES:
+        sql += " AND record_type = ?"
+        params.append(filters["record_type"])
+    sql += " ORDER BY start_dt"
+
+    conn = get_connection()
+    rows = conn.execute(sql, params).fetchall()
+    conn.close()
+    return rows
+
+
+def sum_hours(rows, record_type):
+    """화면에 보이는 기록 중 한 구분(근무/휴식)의 길이 합계(시간)"""
+    return sum(row["hours"] for row in rows if row["record_type"] == record_type)
 
 
 def make_record_row(r):
     """DB 기록 한 줄을 화면에 보여 줄 값으로 바꾼다."""
     return {
+        "id": r["id"],
         "start_dt": r["start_dt"],
         "end_dt": r["end_dt"],
         "type_name": RECORD_TYPES.get(r["record_type"], r["record_type"]),
@@ -221,16 +285,93 @@ def make_record_row(r):
 
 @app.route("/records")
 def record_list():
-    """선원을 선택하면 그 선원의 기록을 시작일시 순으로 보여 준다."""
-    crew_id = request.args.get("crew_id", "")
+    """선원(필수)·기간·구분으로 기록을 걸러서 시작일시 순으로 보여 준다."""
+    filters = get_filters(request.args)
+    errors = check_filters(filters)
     selected = None
     rows = []
-    if crew_id.isdigit():
-        selected = find_crew(int(crew_id))
-    if selected:
-        rows = [make_record_row(r) for r in load_records(selected["id"])]
-    return render_template("record_list.html", crews=get_all_crews(),
-                           crew_id=crew_id, selected=selected, rows=rows)
+    if filters["crew_id"].isdigit():
+        selected = find_crew(int(filters["crew_id"]))
+    if selected and not errors:
+        rows = [make_record_row(r) for r in search_records(filters)]
+    return render_template(
+        "record_list.html", crews=get_all_crews(), record_types=RECORD_TYPES,
+        filters=filters, back_args=filter_args(filters), errors=errors,
+        selected=selected, rows=rows,
+        work_total=sum_hours(rows, "WORK"), rest_total=sum_hours(rows, "REST"))
+
+
+def get_record(record_id):
+    """기록 하나를 찾아 돌려준다. 없으면 404 화면을 보여 준다."""
+    conn = get_connection()
+    record = conn.execute("SELECT * FROM records WHERE id = ?", (record_id,)).fetchone()
+    conn.close()
+    if record is None:
+        abort(404)
+    return record
+
+
+def update_record(record_id, data):
+    """검증을 통과한 값으로 기록을 고치고 (시작일시, 종료일시)를 돌려준다.
+    선원(crew_id)은 바꾸지 않는다."""
+    start_dt, end_dt = build_record_period(
+        data["start_date"], data["start_time"], data["end_time"])
+    conn = get_connection()
+    conn.execute(
+        "UPDATE records SET record_type = ?, start_dt = ?, end_dt = ? WHERE id = ?",
+        (data["record_type"], start_dt, end_dt, record_id),
+    )
+    conn.commit()
+    conn.close()
+    return start_dt, end_dt
+
+
+@app.route("/records/<int:record_id>/edit", methods=["GET", "POST"])
+def record_edit(record_id):
+    """기록 수정 화면 (GET: 기존 값이 채워진 폼, POST: 저장)"""
+    record = get_record(record_id)
+    back_args = filter_args(get_filters(request.args))  # 저장 후 돌아갈 목록의 필터
+    back_args.setdefault("crew_id", str(record["crew_id"]))  # 필터가 없으면 그 선원 목록으로
+    data = {
+        "crew_id": str(record["crew_id"]),
+        "record_type": record["record_type"],
+        "start_date": record["start_dt"][:10],
+        "start_time": record["start_dt"][11:],
+        "end_time": record["end_dt"][11:],
+    }
+    errors = []
+
+    if request.method == "POST":
+        data = clean_record_form(request.form)
+        # 선원은 바꿀 수 없으므로 폼에서 온 값 대신 원래 기록의 선원을 쓴다
+        data["crew_id"] = str(record["crew_id"])
+        errors = check_record_form(data, exclude_id=record_id)
+        if not errors:
+            start_dt, end_dt = update_record(record_id, data)
+            type_name = RECORD_TYPES[data["record_type"]]
+            flash(f"{type_name} 기록을 수정했습니다: {start_dt} ~ {end_dt}", "success")
+            return redirect(url_for("record_list", **back_args))
+
+    return render_template("record_form.html", data=data, errors=errors,
+                           crews=get_all_crews(), record_types=RECORD_TYPES,
+                           record=record, crew=find_crew(record["crew_id"]),
+                           back_args=back_args)
+
+
+@app.route("/records/<int:record_id>/delete", methods=["POST"])
+def record_delete(record_id):
+    """기록 삭제 (POST만 허용). 삭제 후 원래 필터 상태의 목록으로 돌아간다."""
+    record = get_record(record_id)
+    back_args = filter_args(get_filters(request.args))  # 삭제 후 돌아갈 목록의 필터
+    back_args.setdefault("crew_id", str(record["crew_id"]))
+    conn = get_connection()
+    conn.execute("DELETE FROM records WHERE id = ?", (record_id,))
+    conn.commit()
+    conn.close()
+    type_name = RECORD_TYPES.get(record["record_type"], record["record_type"])
+    flash(f"{type_name} 기록을 삭제했습니다: {record['start_dt']} ~ {record['end_dt']}",
+          "success")
+    return redirect(url_for("record_list", **back_args))
 
 
 if __name__ == "__main__":
