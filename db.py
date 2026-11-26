@@ -37,3 +37,23 @@ def init_db_if_needed():
     if not os.path.exists(DB_PATH):
         init_db()
         print("DB 파일을 새로 만들었습니다:", DB_PATH)
+
+
+def get_all_crews():
+    """모든 선원 목록을 번호 순으로 돌려준다."""
+    conn = get_connection()
+    rows = conn.execute("SELECT * FROM crew ORDER BY id").fetchall()
+    conn.close()
+    return rows
+
+
+def get_crew_records(crew_id):
+    """선원 한 명의 근무·휴식 기록을 시작일시 순으로 돌려준다.
+    (rest_calc.records_to_slots()에 넘겨 칸 딕셔너리를 만든다)"""
+    conn = get_connection()
+    rows = conn.execute(
+        "SELECT record_type, start_dt, end_dt FROM records WHERE crew_id = ? ORDER BY start_dt",
+        (crew_id,),
+    ).fetchall()
+    conn.close()
+    return rows
