@@ -1,6 +1,6 @@
 # 선원 휴식시간 준수 계산기
 
-[15주 발표자료 다운로드](presentation/week15-seafarer-rest.pptx)
+[15주차 최종 발표자료 다운로드 · 선원 휴식시간 준수 계산기 (PPTX)](presentation/week15-seafarer-rest.pptx?raw=true)
 
 선원의 근무·휴식 기록을 30분 단위로 입력하면, **24시간·7일 기준 최소 휴식시간**과
 휴식 구간 규칙(분할 횟수, 6시간 연속 휴식, 휴식 사이 간격)을 지켰는지
